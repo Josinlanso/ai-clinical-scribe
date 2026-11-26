@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Clinical Scribe</title>
+<style>
+:root{--bg:#f3f5fa;--panel:#fff;--ink:#16202e;--mute:#5f6b7d;--line:#d6dce8;--acc:#3b4cca;--acc-ink:#fff;--hi:#fff1b8;--warn:#a5521a;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1521;--panel:#182133;--ink:#e8edf6;--mute:#93a1b8;--line:#2a374e;--acc:#8d9bff;--acc-ink:#0f1521;--hi:#4a4120;--warn:#f0a56a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1521;--panel:#182133;--ink:#e8edf6;--mute:#93a1b8;--line:#2a374e;--acc:#8d9bff;--acc-ink:#0f1521;--hi:#4a4120;--warn:#f0a56a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 40px}
+h1{font:600 26px/1.2 Georgia,"Times New Roman",serif;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:1fr 1.2fr;gap:16px;align-items:start}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.card h2{font-size:15px;margin:0 0 10px;font-weight:600}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+select,input,textarea,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+select,input{width:100%}textarea{width:100%;resize:vertical;line-height:1.5}
+#tr{min-height:340px}
+button{cursor:pointer}button.p{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow-x:auto}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:8px 12px;white-space:nowrap}
+.tabs button[aria-selected=true]{border-color:var(--acc);font-weight:600}
+.sec{margin-bottom:12px}.sec b{display:block;font-size:14px;margin-bottom:4px}.sec textarea{min-height:90px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:500}
+.code{font-weight:600;white-space:nowrap}.flag{background:var(--hi);padding:8px 10px;border-radius:6px;margin:0 0 8px}
+.empty,.msg{color:var(--mute);font-size:14px}.err{color:var(--warn);font-size:14px}
+.note{font-size:12px;color:var(--mute);margin-top:16px}
+.live{color:var(--mute);font-style:italic;font-size:14px;min-height:20px}
+</style>
+</head>
+<body>
+<main>
+<h1>AI clinical scribe</h1>
+<p class="sub">Turn a doctor–patient conversation into a structured SOAP note and suggested billing codes, ready for clinician review.</p>
+<div class="grid">
+  <section class="card" aria-labelledby="h1">
+    <h2 id="h1">Conversation</h2>
+    <label for="key">Anthropic API key (optional, used only in this browser, never stored)</label>
+    <input id="key" type="password" autocomplete="off" placeholder="sk-ant-...">
+    <label for="spec">Visit type</label>
+    <select id="spec"><option>General outpatient visit</option><option>Orthopaedics / rehabilitation</option><option>Cardiology follow-up</option><option>Paediatrics</option><option>Emergency visit</option></select>
+    <label for="tr">Transcript (type, paste or dictate)</label>
+    <textarea id="tr" placeholder="Doctor: What brings you in today?&#10;Patient: ..."></textarea>
+    <div class="live" id="live"></div>
+    <div class="bar">
+      <button class="p" id="gen">Generate note</button>
+      <button id="mic" hidden>Start dictation</button>
+      <button id="sample">Load sample</button>
+      <button id="clear">Clear</button>
+    </div>
+    <p class="msg" id="status" role="status"></p>
+  </section>
+
+  <section class="card" aria-labelledby="h2">
+    <h2 id="h2">Clinical note</h2>
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" aria-selected="true" data-t="note">SOAP note</button>
+      <button role="tab" aria-selected="false" data-t="codes">Coding summary</button>
+      <button role="tab" aria-selected="false" data-t="flags">Gaps to check</button>
+      <button role="tab" aria-selected="false" data-t="pat">Patient summary</button>
+    </div>
+    <div id="view"><p class="empty">Your note will appear here. Add a conversation and select Generate note.</p></div>
+    <div class="bar" id="outbar" hidden><button id="copy">Copy note</button><button id="dl">Download .txt</button></div>
+  </section>
+</div>
+<p class="note">Notes and codes are AI-generated suggestions. A licensed clinician must review and edit them before they enter any medical record, and a certified coder should confirm billing codes. Do not enter real patient identifiers unless your organisation permits it. Nothing is stored by this page.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const SAMPLE=`Doctor: Good morning, what brings you in today?
+Patient: My right shoulder has been hurting for about three weeks. It started after I painted my ceiling.
+Doctor: Where exactly is the pain, and does it travel anywhere?
+Patient: Mostly the top and front of the shoulder. Sometimes down to the elbow. It's worse at night when I lie on that side.
+Doctor: How bad is it from zero to ten?
+Patient: About six when I lift my arm, two at rest. Ibuprofen helps a little.
+Doctor: Any numbness, tingling, fever or neck pain?
+Patient: No numbness. No fever. Neck is fine.
+Doctor: Any history of diabetes or previous shoulder injury?
+Patient: I have type 2 diabetes, on metformin. No previous shoulder injury.
+Doctor: Let me examine you. Okay, there is tenderness over the supraspinatus. Active abduction is limited to about 100 degrees with a painful arc. Passive range is better. Strength is 4 out of 5 on abduction. Neurovascular exam is normal.
+Doctor: This looks like rotator cuff tendinopathy, possibly a partial tear. I'd like an ultrasound of the shoulder and start physiotherapy. Continue ibuprofen with food, up to three times a day for one week. Avoid overhead work.
+Patient: Okay. Should I come back?
+Doctor: Yes, in two weeks with the ultrasound report. Come sooner if the pain worsens or you notice weakness.`;
+const DEMO={soap:{
+subjective:"Patient reports right shoulder pain for about 3 weeks, starting after painting a ceiling. Pain is felt over the top and front of the shoulder and sometimes radiates to the elbow. Worse at night when lying on the affected side. Severity about 6/10 with arm elevation and 2/10 at rest. Partial relief with ibuprofen. Denies numbness, tingling, fever or neck pain. History of type 2 diabetes on metformin. No previous shoulder injury.",
+objective:"Tenderness over the supraspinatus. Active abduction limited to about 100 degrees with a painful arc; passive range better. Abduction strength 4/5. Neurovascular examination normal.",
+assessment:"Right shoulder pain, most consistent with rotator cuff tendinopathy; partial tear possible. Type 2 diabetes mellitus on metformin.",
+plan:"Shoulder ultrasound. Start physiotherapy. Continue ibuprofen with food up to three times daily for one week. Avoid overhead work. Follow up in two weeks with the ultrasound report; return sooner if pain worsens or weakness develops."},
+codes:[
+{system:"ICD-10-CM",code:"M25.511",description:"Pain in right shoulder",rationale:"Main complaint. The rotator cuff diagnosis is stated as possible, so a symptom code is the cautious choice."},
+{system:"ICD-10-CM",code:"E11.9",description:"Type 2 diabetes mellitus without complications",rationale:"Stated history, relevant to NSAID use and healing. Confirm no complications are documented."},
+{system:"ICD-10-CM",code:"Z79.84",description:"Long-term (current) use of oral hypoglycemic drugs",rationale:"Patient takes metformin."},
+{system:"CPT",code:"99213",description:"Office visit, established patient, low complexity",rationale:"Suggested level only. Depends on new or established status and documented complexity."}],
+gaps:["New or established patient is not stated, which changes the visit code.","Hand dominance is not recorded.","Ibuprofen dose strength is not stated.","No mention of kidney function or stomach risk before advising an anti-inflammatory.","Referral details for physiotherapy and ultrasound (urgency, side) should be confirmed."],
+patient_summary:"You have pain in your right shoulder, probably from irritation of the tendons that help lift your arm. You will have an ultrasound scan and start physiotherapy. Take ibuprofen with food, up to three times a day for one week, and avoid work with your arms above your head. Come back in two weeks with your scan report. Come sooner if the pain gets worse or your arm feels weak."};
+const state={tab:"note",res:null};
+let sample=null,dict=null,listening=false;
+
+$("sample").onclick=()=>{$("tr").value=SAMPLE};
+$("clear").onclick=()=>{$("tr").value="";state.res=null;render();$("status").textContent=""};
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{state.tab=b.dataset.t;document.querySelectorAll("#tabs button").forEach(x=>x.setAttribute("aria-selected",x===b));render()});
+
+const PROMPT=`You are a clinical documentation assistant. Convert the doctor-patient conversation below into a structured note.
+Rules: use only facts stated in the conversation; never invent findings, doses or diagnoses; write "Not discussed" for anything missing; use concise professional clinical language; write the patient summary in plain language at about a Grade 6 reading level.
+Respond with ONLY valid JSON (no markdown) in exactly this shape:
+{"soap":{"subjective":"","objective":"","assessment":"","plan":""},
+"codes":[{"system":"ICD-10-CM or CPT","code":"","description":"","rationale":"short reason tied to the conversation"}],
+"gaps":["items a clinician should verify or that are missing for complete documentation or coding"],
+"patient_summary":""}
+Suggest at most 4 ICD-10-CM codes and at most 2 CPT E/M or procedure codes, with cautious wording in rationale. Visit type: `;
+
+$("gen").onclick=async()=>{
+  const t=$("tr").value.trim();
+  if(t.length<40){$("status").className="err";$("status").textContent="Add a longer conversation first (at least a few exchanges).";return}
+  const key=$("key").value.trim();
+  if(!key){
+    if(t===SAMPLE.trim()){state.res=JSON.parse(JSON.stringify(DEMO));state.tab="note";document.querySelectorAll("#tabs button").forEach(x=>x.setAttribute("aria-selected",x.dataset.t==="note"));$("status").className="msg";$("status").textContent="Demo note shown for the sample conversation. Add an API key to process your own transcripts.";render();return}
+    $("status").className="err";$("status").textContent="Demo mode only supports the sample conversation. Select Load sample, or paste an API key to use your own transcript.";return}
+  $("gen").disabled=true;$("status").className="msg";$("status").textContent="Generating note…";
+  try{
+    const resp=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},body:JSON.stringify({model:"claude-sonnet-5-5",max_tokens:2000,messages:[{role:"user",content:PROMPT+$("spec").value+"\n\nConversation:\n"+t}]})});
+    if(!resp.ok){const j=await resp.json().catch(()=>({}));throw new Error((j.error&&j.error.message)||("HTTP "+resp.status))}
+    const jr=await resp.json();const out={text:(jr.content||[]).map(c=>c.text||"").join("")};
+    let txt=(out.text||"").replace(/```json|```/g,"").trim();
+    const s=txt.indexOf("{"),e=txt.lastIndexOf("}");
+    state.res=JSON.parse(txt.slice(s,e+1));
+    $("status").textContent="Note ready. Review and edit before use.";
+    render();
+  }catch(err){
+    $("status").className="err";
+    $("status").textContent="Could not generate a note: "+(err&&err.message?err.message:"check your key and transcript")+".";
+  }
+  $("gen").disabled=false;
+};
+
+function el(tag,props,kids){const n=document.createElement(tag);Object.assign(n,props||{});(kids||[]).forEach(k=>n.append(k));return n}
+function render(){
+  const v=$("view");v.replaceChildren();const r=state.res;
+  $("outbar").hidden=!r;
+  if(!r){v.append(el("p",{className:"empty",textContent:"Your note will appear here. Add a conversation and select Generate note."}));return}
+  if(state.tab==="note"){
+    [["subjective","Subjective"],["objective","Objective"],["assessment","Assessment"],["plan","Plan"]].forEach(([k,l])=>{
+      const ta=el("textarea",{value:r.soap?.[k]||"Not discussed"});
+      ta.addEventListener("input",()=>{r.soap[k]=ta.value;ta.style.height="auto";ta.style.height=ta.scrollHeight+"px"});
+      v.append(el("div",{className:"sec"},[el("b",{textContent:l}),ta]));
+      setTimeout(()=>{ta.style.height=ta.scrollHeight+"px"},0);
+    });
+  }else if(state.tab==="codes"){
+    const rows=r.codes||[];
+    if(!rows.length){v.append(el("p",{className:"empty",textContent:"No codes suggested."}));return}
+    const tb=el("tbody");
+    rows.forEach(c=>tb.append(el("tr",{},[el("td",{className:"code",textContent:c.code||""}),el("td",{textContent:c.system||""}),el("td",{},[el("div",{textContent:c.description||""}),el("div",{className:"msg",textContent:c.rationale||""})])])));
+    const tbl=el("table",{},[el("thead",{},[el("tr",{},["Code","System","Description and reason"].map(h=>el("th",{textContent:h})))]),tb]);
+    v.append(el("div",{style:"overflow-x:auto"},[tbl]),el("p",{className:"note",textContent:"Suggested codes only. Confirm against the full record and current coding guidelines."}));
+  }else if(state.tab==="flags"){
+    const g=r.gaps||[];
+    if(!g.length)v.append(el("p",{className:"empty",textContent:"No gaps found."}));
+    g.forEach(x=>v.append(el("p",{className:"flag",textContent:x})));
+  }else{
+    const ta=el("textarea",{value:r.patient_summary||""});ta.style.minHeight="200px";
+    ta.addEventListener("input",()=>{r.patient_summary=ta.value});v.append(ta);
+  }
+}
+function fullText(){
+  const r=state.res,s=r.soap||{};
+  let t=`CLINICAL NOTE (${$("spec").value})\n\nSUBJECTIVE\n${s.subjective}\n\nOBJECTIVE\n${s.objective}\n\nASSESSMENT\n${s.assessment}\n\nPLAN\n${s.plan}\n\nSUGGESTED CODES\n`;
+  t+=(r.codes||[]).map(c=>`${c.code} (${c.system}) - ${c.description}`).join("\n");
+  t+=`\n\nGAPS TO CHECK\n`+(r.gaps||[]).map(x=>"- "+x).join("\n");
+  return t+"\n\nAI-generated draft. Requires clinician review.";
+}
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(fullText());$("status").className="msg";$("status").textContent="Note copied."}catch(e){$("status").className="err";$("status").textContent="Copy is blocked here. Use Download instead."}};
+$("dl").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([fullText()],{type:"text/plain"}));
+  const a=document.createElement("a");a.href=url;a.download="clinical-note.txt";document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);
+};
+
+/* dictation via the browser's built-in speech recognition, when supported */
+(()=>{
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR)return;
+  const rec=new SR();rec.continuous=true;rec.interimResults=true;
+  $("mic").hidden=false;
+  rec.onresult=e=>{let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];
+      if(r.isFinal){const t=$("tr");t.value+=(t.value&&!t.value.endsWith("\n")?"\n":"")+r[0].transcript.trim()}else interim+=r[0].transcript}
+    $("live").textContent=interim};
+  rec.onend=()=>{listening=false;$("mic").textContent="Start dictation";$("live").textContent=""};
+  rec.onerror=()=>{$("status").className="err";$("status").textContent="Microphone unavailable or blocked. You can still type or paste."};
+  $("mic").onclick=()=>{if(listening)rec.stop();else{try{rec.start();listening=true;$("mic").textContent="Stop dictation"}catch(e){}}};
+})();
+</script>
+</body>
+</html>
