@@ -5,7 +5,7 @@ A browser-based prototype that turns a doctor–patient conversation into a stru
 **Try the full working version (no API key needed, requires a free Claude account):**
 https://claude.ai/artifact/YPvfcdhPmNumzH8mWUH3qy
 
-**Live demo of this repository:** https://YOUR-USERNAME.github.io/ai-clinical-scribe/
+**Live demo of this repository:** https://github.com/Josinlanso/ai-clinical-scribe/
 
 ## What it does
 
